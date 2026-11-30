@@ -1057,7 +1057,7 @@ const refreshScheduleSince = () => {
     try {
       const { data } = await studentApi.scheduleSince(student.id, slots);
       if (seq !== scheduleSinceSeq || editingStudent.value !== student) return;
-      scheduleSince.value = { ...scheduleSince.value, changed: data.changed, auto: data.since };
+      scheduleSince.value = { ...scheduleSince.value, changed: data.changed, auto: data.since, last: data.last_attended || null };
       if (!scheduleSince.value.touched) student.schedule_since = data.since || '';
     } catch {
       // Lịch đang nhập dở (thiếu giờ...): giữ nguyên ô ngày
@@ -2488,7 +2488,8 @@ const getAttendanceSummaryTooltip = (student) => {
             <p class="mt-1.5 text-[11px] sm:text-xs text-slate-600 leading-relaxed">
               Ca mới / ca đổi thứ chỉ có buổi từ ngày này; các buổi trước đó vẫn theo lịch cũ.
               <template v-if="scheduleSince.auto">
-                Hệ thống đề xuất <b>{{ formatIsoDMY(scheduleSince.auto) }}</b> (tuần sau buổi học gần nhất).
+                Hệ thống đề xuất <b>{{ formatIsoDMY(scheduleSince.auto) }}</b><template v-if="scheduleSince.last">
+                (tuần sau buổi học gần nhất {{ formatIsoDMY(scheduleSince.last) }})</template>.
                 <button
                   v-if="editingStudent.schedule_since !== scheduleSince.auto"
                   type="button"

@@ -470,6 +470,9 @@ class StudentApiController extends Controller
         return response()->json([
             'changed' => true,
             'since' => collect($changed)->map(fn ($s) => $stamped[$s['id']]['since'] ?? null)->filter()->min(),
+            // Buổi học gần nhất (để giáo vụ biết ngày đề xuất tính từ đâu)
+            'last_attended' => $student->attendances()->reorder()->max('attended_at')
+                ? Carbon::parse($student->attendances()->reorder()->max('attended_at'))->toDateString() : null,
         ]);
     }
 
