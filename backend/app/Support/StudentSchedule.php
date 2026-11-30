@@ -212,8 +212,27 @@ class StudentSchedule
         if ($perDay !== []) {
             $day = Carbon::parse($from)->startOfDay();
             $count = self::sessionsBeforeSchedule($student, $item, $day, $perDay);
+            // Lịch đổi giữa khóa (ca có `since`): trước ngày áp dụng, ngày đó tính theo buổi đã điểm danh thật
+            // (lịch cũ, vd Thiện Nhân học T2 + T4 rồi đổi sang T5 + T7 từ 30/11), không đếm ca mới chưa áp dụng
+            $lastSince = collect($slots)->pluck('since')->filter()->max();
+            $oldRecords = $lastSince ? self::recordsPerDayBefore($student, $item, $lastSince) : [];
+            $started = false; // trước buổi đầu tiên theo lịch tuần đã đếm ở sessionsBeforeSchedule
             for ($i = 0; $i < 3650; $i++, $day = $day->copy()->addDay()) {
-                $count += $perDay[$day->dayOfWeek] ?? 0;
+                $started = $started || isset($perDay[$day->dayOfWeek]);
+                if (! $started) {
+                    if ($count >= $total) {
+                        return $day;
+                    }
+
+                    continue;
+                }
+                if ($lastSince && $day->toDateString() < $lastSince) {
+                    $date = $day->toDateString();
+                    $active = count(array_filter($slots, fn ($s) => (int) $s['day'] === $day->dayOfWeek && ($s['since'] ?? '') <= $date));
+                    $count += max($active, $oldRecords[$date] ?? 0);
+                } else {
+                    $count += $perDay[$day->dayOfWeek] ?? 0;
+                }
                 if ($count >= $total) {
                     return $day;
                 }
@@ -227,6 +246,24 @@ class StudentSchedule
             ?: (preg_match('/(\d+)\s*buổi/u', (string) ($item['schedule_info'] ?? $student->schedule_info), $m) ? (int) $m[1] : 1);
 
         return Carbon::parse($from)->startOfDay()->addWeeks((int) ceil($total / max(1, $perWeek)) - 1);
+    }
+
+    /**
+     * Số bản ghi điểm danh theo lịch (không phải buổi bù / học lẻ) của khóa từng ngày trước $before.
+     * Tính cả nghỉ có phép để ngày kết thúc vẫn cố định như khi đếm theo lịch tuần.
+     *
+     * @return array<string, int> Y-m-d => số buổi
+     */
+    private static function recordsPerDayBefore(Student $student, ?array $item, string $before): array
+    {
+        $key = self::itemKey($student, isset($item['id']) ? (int) $item['id'] : null);
+        $lessonIds = array_column(SingleLessons::forStudent($student->id), 'id');
+        $attendances = $student->relationLoaded('attendances') ? $student->attendances : $student->attendances()->get();
+
+        return $attendances->filter(fn ($a) => $a->attended_at->toDateString() < $before
+            && self::itemKey($student, $a->course_item_id) === $key
+            && ! in_array($a->slot_id, $lessonIds, true))
+            ->countBy(fn ($a) => $a->attended_at->toDateString())->all();
     }
 
     /**

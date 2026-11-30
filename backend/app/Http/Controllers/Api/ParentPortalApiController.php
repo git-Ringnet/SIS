@@ -382,9 +382,14 @@ class ParentPortalApiController extends Controller
             ]);
         }
 
-        // Ngày trung tâm nghỉ / giáo viên nghỉ: từ ngày nhập học (hoặc buổi đầu tiên) đến buổi sắp tới cuối cùng
+        // Ngày trung tâm nghỉ / giáo viên nghỉ: từ ngày nhập học (hoặc buổi đầu tiên) đến buổi sắp tới cuối cùng hoặc
+        // ngày kết thúc dự kiến của khóa đang học (ngày nghỉ sát ngày kết thúc vẫn hiện "Trung tâm nghỉ" để PH theo dõi)
         $from = collect([$student->join_date, $attendances->first()?->attended_at])->filter()->min() ?? $today;
-        $to = $planned !== [] ? collect($planned)->max('date') : $today;
+        $ends = collect(in_array($student->status, ['inactive', 'dropped'], true) ? [] : $items)
+            ->filter(fn ($item) => ! $item || ($item['status'] ?? 'active') !== 'completed')
+            ->map(fn ($item) => $student->courseItemDates($item)['end'])->filter()
+            ->map(fn ($end) => Carbon::createFromFormat('d/m/Y', $end)->endOfDay());
+        $to = collect([$today, $planned !== [] ? collect($planned)->max('date') : null, ...$ends])->filter()->max();
         foreach (StudentSchedule::offSessions($student, Carbon::parse($from)->max($today->copy()->subYear()), $to) as ['date' => $date, 'slot' => $slot, 'off' => $off]) {
             if (isset($recorded[$date->toDateString().'|'.$slot['id']])) {
                 continue;

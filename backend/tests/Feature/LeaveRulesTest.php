@@ -262,6 +262,53 @@ class LeaveRulesTest extends TestCase
         $this->assertArrayNotHasKey('25/10/2026', $statuses->all());
     }
 
+    public function test_end_date_and_portal_follow_schedule_changed_mid_course(): void
+    {
+        // Thiện Nhân: khóa 8 buổi từ T2 16/11, học T2 19:00 + T4 20:00 được 4 buổi, ngày 30/11 đổi sang T5 20:00 + T7 17:00
+        // → 4 buổi còn lại T5 03/12, T7 05/12, T5 10/12, T7 12/12; kết thúc dự kiến 12/12
+        Carbon::setTestNow('2026-11-16 08:00:00');
+        $id = $this->postJson('/api/students', [
+            'name' => 'Thiện Nhân', 'gender' => 'Nam', 'parent_name' => 'PH', 'parent_phone' => '0900001234',
+            'course_id' => $this->course->id, 'total_sessions' => 8, 'status' => 'active',
+            'schedules' => [
+                ['day' => 1, 'start' => '19:00', 'end' => '20:00', 'teacher' => 'Cô Thảo'],
+                ['day' => 3, 'start' => '20:00', 'end' => '21:00', 'teacher' => 'Cô Thư'],
+            ],
+        ])->assertCreated()->json('student.id');
+        $student = Student::find($id);
+        foreach (['2026-11-16', '2026-11-18', '2026-11-23', '2026-11-25'] as $date) {
+            $this->mark($student, $date, 'present')->assertOk();
+        }
+        Carbon::setTestNow('2026-11-30 08:00:00');
+        [$mon, $wed] = [collect($student->fresh()->schedules)->firstWhere('day', 1)['id'], collect($student->fresh()->schedules)->firstWhere('day', 3)['id']];
+
+        $this->putJson("/api/students/{$student->id}", [
+            ...$student->fresh()->only(['name', 'gender', 'parent_name', 'parent_phone', 'course_id', 'total_sessions', 'remaining_sessions', 'status']),
+            'retention_status' => 'normal',
+            'schedules' => [
+                ['id' => $wed, 'day' => 4, 'start' => '20:00', 'end' => '21:00', 'teacher' => 'Cô Thư'],
+                ['id' => $mon, 'day' => 6, 'start' => '17:00', 'end' => '18:00', 'teacher' => 'Cô Thảo'],
+            ],
+        ])->assertOk();
+        $this->assertSame(['2026-11-30', '2026-11-30'], array_column($student->fresh()->schedules, 'since'));
+
+        $data = $this->portal($student);
+        $upcoming = collect($data['sessions'])->whereIn('status', ['upcoming', 'unmarked'])->sortBy('session_number')->values();
+        $this->assertSame(['03/12/2026', '05/12/2026', '10/12/2026', '12/12/2026'], $upcoming->pluck('date')->all());
+        $this->assertSame([5, 6, 7, 8], $upcoming->pluck('session_number')->all());
+        $this->assertSame('12/12/2026', $student->fresh()->courseItemDates($student->fresh()->registered_courses_list[0] ?? null)['end']);
+
+        // Trung tâm nghỉ T7 05/12 và T7 12/12 (ngày kết thúc): không phải buổi học, ngày kết thúc không lùi,
+        // nhưng Cổng PH vẫn hiện "Trung tâm nghỉ" cả hai ngày để phụ huynh theo dõi (12/12 sau buổi sắp tới cuối cùng 10/12)
+        foreach (['2026-12-05', '2026-12-12'] as $off) {
+            $this->postJson('/api/teacher-checkin/center-offs', ['from' => $off, 'to' => $off])->assertCreated();
+        }
+        $sessions = collect($this->portal($student)['sessions']);
+        $this->assertSame(['03/12/2026', '10/12/2026'], $sessions->where('status', 'upcoming')->pluck('date')->values()->all());
+        $this->assertSame(['05/12/2026', '12/12/2026'], $sessions->where('status', 'off')->pluck('date')->values()->all());
+        $this->assertSame(['Trung tâm nghỉ', 'Trung tâm nghỉ'], $sessions->where('status', 'off')->pluck('status_label')->values()->all());
+    }
+
     public function test_rewritten_schedule_applies_from_day_after_last_attendance_and_keeps_marked_rows(): void
     {
         // Ca của khách (Yến Ngọc): đã điểm danh T2 19/10, T2 26/10 chưa điểm danh; ngày 29/10 nhập lại lịch (dòng T2 mới)
