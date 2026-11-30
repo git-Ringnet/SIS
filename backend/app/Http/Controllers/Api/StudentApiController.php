@@ -391,12 +391,21 @@ class StudentApiController extends Controller
 
         $slotsBefore = StudentSchedule::slots($student);
         $scheduleAttributes = $this->scheduleAttributes($validated);
-        // Học viên đang học đổi lịch: ca mới / đổi thứ chỉ áp dụng từ sau buổi điểm danh gần nhất (không sinh buổi
-        // "chưa điểm danh" ở những tuần đã học theo lịch cũ; các buổi từ đó tới nay vẫn hiện để điểm danh bù)
+        // Học viên đang học đổi lịch: ca mới / đổi thứ chỉ áp dụng từ tuần sau buổi học cuối (không sinh buổi
+        // "chưa điểm danh" ở những tuần đã học theo lịch cũ; các tuần sau đó tới nay vẫn hiện để điểm danh bù)
         $lastAttended = $student->attendances()->reorder()->max('attended_at');
         if (! empty($scheduleAttributes['schedules']) && $lastAttended) {
-            $since = Carbon::parse($lastAttended)->addDay()->min(Carbon::today())->toDateString();
-            $scheduleAttributes['schedules'] = StudentSchedule::stampSince($scheduleAttributes['schedules'], $slotsBefore, $since);
+            $since = Carbon::parse($lastAttended)->toDateString();
+            // Buổi điểm danh cuối của từng ca theo lịch cũ (bản ghi không gắn ca tính cho ca đầu tiên trong ngày)
+            $lastBySlot = [];
+            foreach ($student->attendances()->reorder()->get() as $attendance) {
+                $slotId = StudentSchedule::slotIdOf($student, $attendance);
+                $date = $attendance->attended_at->toDateString();
+                if ($slotId) {
+                    $lastBySlot[$slotId] = max($lastBySlot[$slotId] ?? $date, $date);
+                }
+            }
+            $scheduleAttributes['schedules'] = StudentSchedule::stampSince($scheduleAttributes['schedules'], $slotsBefore, $since, $lastBySlot);
         }
         $student->update([...$validated, ...$scheduleAttributes]);
         // Sửa thứ của một ca đã có điểm danh: buổi đã điểm danh vẫn thuộc ca của đúng thứ ngày đó

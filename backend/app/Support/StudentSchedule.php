@@ -54,19 +54,22 @@ class StudentSchedule
     }
 
     /**
-     * Đổi lịch học viên đang học (đã có điểm danh): ca mới hoặc ca đổi sang thứ khác chỉ có buổi từ $today,
-     * để không hiện ngược các buổi "chưa điểm danh" theo lịch mới ở những tuần trước (đổi CN → T5 mà hiện T5 tuần trước).
+     * Đổi lịch học viên đang học (đã có điểm danh): ca mới hoặc ca đổi sang thứ khác chỉ có buổi từ tuần (T2–CN) sau
+     * buổi học cuối, để không hiện ngược buổi "chưa điểm danh" theo lịch mới trong tuần đã học theo lịch cũ
+     * (Thiện Nhân: học T2 23/11 + T4 25/11 rồi đổi sang T5 + T7 → không có T5 26/11, T7 28/11).
+     * Ca đổi thứ lấy buổi cuối của chính ca đó; ca mới lấy buổi cuối của học viên ($lastAttended).
      * Ca giữ nguyên thứ thì giữ ngày áp dụng cũ.
      */
-    public static function stampSince(array $slots, array $before, string $today): array
+    public static function stampSince(array $slots, array $before, string $lastAttended, array $lastBySlot = []): array
     {
         $old = collect($before)->keyBy('id');
 
-        return array_map(function ($slot) use ($old, $today) {
+        return array_map(function ($slot) use ($old, $lastAttended, $lastBySlot) {
             $prev = $old->get($slot['id']);
             unset($slot['since']);
             if (! $prev || (int) $prev['day'] !== (int) $slot['day']) {
-                $slot['since'] = $today;
+                $anchor = ($prev ? ($lastBySlot[$slot['id']] ?? null) : null) ?: $lastAttended;
+                $slot['since'] = Carbon::parse($anchor)->startOfWeek(Carbon::MONDAY)->addWeek()->toDateString();
             } elseif (! empty($prev['since'])) {
                 $slot['since'] = $prev['since'];
             }

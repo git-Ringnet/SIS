@@ -222,7 +222,7 @@ class LeaveRulesTest extends TestCase
         ])->assertOk();
         $slots = collect($student->fresh()->schedules)->keyBy('id');
         $this->assertArrayNotHasKey('since', $slots[$monday]); // ca giữ nguyên thứ: không đổi
-        $this->assertSame('2026-10-27', $slots[$thursday]['since']);
+        $this->assertSame('2026-10-26', $slots[$thursday]['since']); // đã học T5 22/10 → ca CN từ tuần sau (26/10)
 
         // CN 25/10 (trước khi đổi lịch) không thành buổi "chưa điểm danh"; trang Điểm danh ngày đó cũng không có HV
         $statuses = collect($this->portal($student)['sessions'])->pluck('status', 'date');
@@ -232,6 +232,34 @@ class LeaveRulesTest extends TestCase
         // Từ ngày đổi lịch trở đi CN là buổi học
         $this->assertSame('upcoming', $statuses['01/11/2026']);
         $this->assertCount(1, $this->getJson('/api/attendance?date=2026-11-01')->json('students'));
+    }
+
+    public function test_moving_both_slots_after_last_week_starts_from_next_week(): void
+    {
+        // Ca của khách (Thiện Nhân): học T2 + T5 tuần 19–25/10 xong, sửa muộn (31/10) sang T6 + CN → T6 23/10, CN 25/10
+        // không phải buổi chưa điểm danh; lịch mới bắt đầu từ tuần 26/10
+        $student = $this->createStudent();
+        [$monday, $thursday] = [collect($student->schedules)->firstWhere('day', 1)['id'], collect($student->schedules)->firstWhere('day', 4)['id']];
+        $this->mark($student, self::MONDAY, 'present')->assertOk();
+        $this->postJson("/api/attendance/{$student->id}/mark", ['date' => self::THURSDAY, 'status' => 'present', 'slot_id' => $thursday])->assertOk();
+        Carbon::setTestNow('2026-10-31 08:00:00');
+
+        $this->putJson("/api/students/{$student->id}", [
+            ...$student->fresh()->only(['name', 'gender', 'parent_name', 'parent_phone', 'course_id', 'total_sessions', 'remaining_sessions', 'status']),
+            'retention_status' => 'normal',
+            'schedules' => [
+                ['id' => $thursday, 'day' => 5, 'start' => '20:00', 'end' => '21:00', 'teacher' => 'Cô Thư'],
+                ['id' => $monday, 'day' => 0, 'start' => '17:00', 'end' => '18:00', 'teacher' => 'Cô Thảo'],
+            ],
+        ])->assertOk();
+
+        $this->assertSame(['2026-10-26', '2026-10-26'], array_column($student->fresh()->schedules, 'since'));
+        $this->assertSame([], $this->getJson('/api/attendance?date=2026-10-23')->json('students'));
+        $this->assertSame([], $this->getJson('/api/attendance?date=2026-10-25')->json('students'));
+        $this->assertCount(1, $this->getJson('/api/attendance?date=2026-10-30')->json('students'));
+        $statuses = collect($this->portal($student)['sessions'])->pluck('status', 'date');
+        $this->assertArrayNotHasKey('23/10/2026', $statuses->all());
+        $this->assertArrayNotHasKey('25/10/2026', $statuses->all());
     }
 
     public function test_rewritten_schedule_applies_from_day_after_last_attendance_and_keeps_marked_rows(): void
@@ -247,8 +275,8 @@ class LeaveRulesTest extends TestCase
             'schedules' => [['day' => 1, 'start' => '10:00', 'end' => '11:00', 'teacher' => 'Thầy Khoa']],
         ])->assertOk();
 
-        // Áp dụng từ sau buổi điểm danh gần nhất (20/10), không phải từ ngày sửa (29/10): T2 26/10 vẫn hiện để điểm danh bù
-        $this->assertSame('2026-10-20', $student->fresh()->schedules[0]['since']);
+        // Áp dụng từ tuần sau buổi điểm danh gần nhất (26/10), không phải từ ngày sửa (29/10): T2 26/10 vẫn hiện để điểm danh bù
+        $this->assertSame('2026-10-26', $student->fresh()->schedules[0]['since']);
         $this->assertCount(1, $this->getJson('/api/attendance?date=2026-10-26')->json('students'));
         // Buổi đã điểm danh 19/10 (trước ngày áp dụng) vẫn hiện ở trang Điểm danh
         $this->assertSame('present', $this->getJson('/api/attendance?date='.self::MONDAY)->json('students.0.status'));
