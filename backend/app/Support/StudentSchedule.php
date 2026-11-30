@@ -60,22 +60,51 @@ class StudentSchedule
      * Ca đổi thứ lấy buổi cuối của chính ca đó; ca mới lấy buổi cuối của học viên ($lastAttended).
      * Ca giữ nguyên thứ thì giữ ngày áp dụng cũ.
      */
-    public static function stampSince(array $slots, array $before, string $lastAttended, array $lastBySlot = []): array
+    public static function stampSince(array $slots, array $before, ?string $lastAttended, array $lastBySlot = [], ?string $override = null): array
     {
         $old = collect($before)->keyBy('id');
 
-        return array_map(function ($slot) use ($old, $lastAttended, $lastBySlot) {
+        return array_map(function ($slot) use ($old, $lastAttended, $lastBySlot, $override) {
             $prev = $old->get($slot['id']);
             unset($slot['since']);
             if (! $prev || (int) $prev['day'] !== (int) $slot['day']) {
+                // Giáo vụ chọn "Áp dụng lịch mới từ ngày" thì dùng ngày đó (vd đổi sang T5 học luôn tuần này)
                 $anchor = ($prev ? ($lastBySlot[$slot['id']] ?? null) : null) ?: $lastAttended;
-                $slot['since'] = Carbon::parse($anchor)->startOfWeek(Carbon::MONDAY)->addWeek()->toDateString();
+                if ($override) {
+                    $slot['since'] = $override;
+                } elseif ($anchor) {
+                    $slot['since'] = Carbon::parse($anchor)->startOfWeek(Carbon::MONDAY)->addWeek()->toDateString();
+                }
             } elseif (! empty($prev['since'])) {
                 $slot['since'] = $prev['since'];
             }
 
             return $slot;
         }, $slots);
+    }
+
+    /**
+     * Gắn ngày áp dụng cho lịch mới của học viên ($slots đã chuẩn hóa) so với lịch hiện tại: tự tính theo buổi điểm danh
+     * (stampSince) hoặc theo ngày giáo vụ chọn. Học viên chưa điểm danh buổi nào và không chọn ngày thì không gắn.
+     */
+    public static function applySince(Student $student, array $slots, ?string $override = null): array
+    {
+        $attendances = $student->attendances()->reorder()->get();
+        if ($slots === [] || ($attendances->isEmpty() && ! $override)) {
+            return $slots;
+        }
+
+        // Buổi điểm danh cuối của từng ca theo lịch cũ (bản ghi không gắn ca tính cho ca đầu tiên trong ngày)
+        $lastBySlot = [];
+        foreach ($attendances as $attendance) {
+            $date = $attendance->attended_at->toDateString();
+            if ($slotId = self::slotIdOf($student, $attendance)) {
+                $lastBySlot[$slotId] = max($lastBySlot[$slotId] ?? $date, $date);
+            }
+        }
+        $last = $attendances->max('attended_at')?->toDateString();
+
+        return self::stampSince($slots, self::slots($student), $last, $lastBySlot, $override);
     }
 
     private static function dayOrder(int $day): int

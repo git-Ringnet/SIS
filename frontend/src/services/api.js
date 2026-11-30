@@ -73,6 +73,8 @@ export const studentApi = {
   get: (id) => api.get(`/students/${id}`),
   create: (data) => api.post('/students', data),
   update: (id, data) => api.put(`/students/${id}`, data),
+  // Ngày lịch mới sẽ áp dụng nếu lưu lịch này: { changed, since }
+  scheduleSince: (id, schedules) => api.post(`/students/${id}/schedule-since`, { schedules }),
   delete: (id) => api.delete(`/students/${id}`),
   recordAttendance: (id, data) => api.post(`/students/${id}/attendance`, data),
   undoAttendance: (id) => api.post(`/students/${id}/attendance/undo`),

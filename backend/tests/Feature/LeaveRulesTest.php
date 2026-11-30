@@ -309,6 +309,38 @@ class LeaveRulesTest extends TestCase
         $this->assertSame(['Trung tâm nghỉ', 'Trung tâm nghỉ'], $sessions->where('status', 'off')->pluck('status_label')->values()->all());
     }
 
+    public function test_staff_can_choose_when_changed_schedule_applies(): void
+    {
+        // Học T2 19/10 xong, đổi ca T5 sang T4: tự tính từ tuần sau (26/10), giáo vụ chọn học T4 luôn tuần này (21/10)
+        $student = $this->createStudent();
+        [$monday, $thursday] = [collect($student->schedules)->firstWhere('day', 1)['id'], collect($student->schedules)->firstWhere('day', 4)['id']];
+        $this->mark($student, self::MONDAY, 'present')->assertOk();
+        $schedules = [
+            ['id' => $monday, 'day' => 1, 'start' => '17:00', 'end' => '18:00', 'teacher' => 'Cô Mai'],
+            ['id' => $thursday, 'day' => 3, 'start' => '17:00', 'end' => '18:00', 'teacher' => 'Cô Mai'],
+        ];
+
+        // Ô "Áp dụng lịch mới từ ngày" điền sẵn ngày tự tính; lịch không đổi thứ thì không hiện ô
+        $this->postJson("/api/students/{$student->id}/schedule-since", ['schedules' => $schedules])
+            ->assertOk()->assertJson(['changed' => true, 'since' => '2026-10-26']);
+        $this->postJson("/api/students/{$student->id}/schedule-since", ['schedules' => [
+            ['id' => $monday, 'day' => 1, 'start' => '18:00', 'end' => '19:00'],
+            ['id' => $thursday, 'day' => 4, 'start' => '17:00', 'end' => '18:00'],
+        ]])->assertOk()->assertJson(['changed' => false, 'since' => null]);
+
+        $this->putJson("/api/students/{$student->id}", [
+            ...$student->fresh()->only(['name', 'gender', 'parent_name', 'parent_phone', 'course_id', 'total_sessions', 'remaining_sessions', 'status']),
+            'retention_status' => 'normal',
+            'schedules' => $schedules,
+            'schedule_since' => '2026-10-21',
+        ])->assertOk();
+
+        $slots = collect($student->fresh()->schedules)->keyBy('id');
+        $this->assertSame('2026-10-21', $slots[$thursday]['since']);
+        $this->assertArrayNotHasKey('since', $slots[$monday]); // ca không đổi thứ giữ nguyên
+        $this->assertCount(1, $this->getJson('/api/attendance?date=2026-10-21')->json('students'));
+    }
+
     public function test_rewritten_schedule_applies_from_day_after_last_attendance_and_keeps_marked_rows(): void
     {
         // Ca của khách (Yến Ngọc): đã điểm danh T2 19/10, T2 26/10 chưa điểm danh; ngày 29/10 nhập lại lịch (dòng T2 mới)

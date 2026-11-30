@@ -59,6 +59,8 @@ Route::middleware(['auth:sanctum', EnsurePageAccess::class])->group(function () 
         Route::post('/', [StudentApiController::class, 'store']);
         Route::get('/{student}', [StudentApiController::class, 'show']);
         Route::put('/{student}', [StudentApiController::class, 'update']);
+        // Ngày lịch mới sẽ áp dụng (điền sẵn ô "Áp dụng lịch mới từ ngày" ở form sửa học viên)
+        Route::post('/{student}/schedule-since', [StudentApiController::class, 'scheduleSince']);
         Route::delete('/{student}', [StudentApiController::class, 'destroy']);
 
         Route::post('/{student}/attendance', [StudentApiController::class, 'recordAttendance']);

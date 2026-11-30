@@ -1042,9 +1042,40 @@ const submitCreateStudent = async () => {
   }
 };
 
+// "Áp dụng lịch mới từ ngày": khi lịch có ca mới / ca đổi thứ, điền sẵn ngày hệ thống tự tính
+// (tuần sau buổi học gần nhất), giáo vụ chỉnh được (vd đổi sang T5 học luôn tuần này)
+const scheduleSince = ref({ changed: false, auto: null, touched: false });
+let scheduleSinceTimer = null;
+let scheduleSinceSeq = 0;
+const refreshScheduleSince = () => {
+  clearTimeout(scheduleSinceTimer);
+  const student = editingStudent.value;
+  if (!student) return;
+  scheduleSinceTimer = setTimeout(async () => {
+    const seq = ++scheduleSinceSeq;
+    const slots = (student.schedules || []).filter((s) => s.day !== '' && s.day !== null && s.start);
+    try {
+      const { data } = await studentApi.scheduleSince(student.id, slots);
+      if (seq !== scheduleSinceSeq || editingStudent.value !== student) return;
+      scheduleSince.value = { ...scheduleSince.value, changed: data.changed, auto: data.since };
+      if (!scheduleSince.value.touched) student.schedule_since = data.since || '';
+    } catch {
+      // Lịch đang nhập dở (thiếu giờ...): giữ nguyên ô ngày
+    }
+  }, 400);
+};
+watch(
+  () => editingStudent.value && JSON.stringify((editingStudent.value.schedules || []).map((s) => [s.id, s.day, s.start])),
+  (val, old) => {
+    if (val && old !== undefined) refreshScheduleSince();
+  },
+);
+const formatIsoDMY = (iso) => (iso ? iso.split('-').reverse().join('/') : '');
+
 const openEditStudent = (student) => {
   // Sửa trên bản sao danh sách ca (lịch nhiều ca)
-  editingStudent.value = { ...student, schedules: (student.schedule_slots || []).map((slot) => ({ ...slot })) };
+  editingStudent.value = { ...student, schedules: (student.schedule_slots || []).map((slot) => ({ ...slot })), schedule_since: '' };
+  scheduleSince.value = { changed: false, auto: null, touched: false };
   showEditModal.value = true;
 };
 
@@ -1052,7 +1083,11 @@ const submitEditStudent = async () => {
   if (!editingStudent.value) return;
   try {
     isSubmitting.value = true;
-    const res = await studentApi.update(editingStudent.value.id, editingStudent.value);
+    const res = await studentApi.update(editingStudent.value.id, {
+      ...editingStudent.value,
+      // Lịch không có ca mới / đổi thứ thì không gửi ngày áp dụng
+      schedule_since: scheduleSince.value.changed ? (editingStudent.value.schedule_since || null) : null,
+    });
     showScheduleWarnings(res.data.warnings);
     showEditModal.value = false;
     fetchData();
@@ -2439,6 +2474,31 @@ const getAttendanceSummaryTooltip = (student) => {
           </div>
 
           <ScheduleFields v-model="editingStudent" :center="editingStudent.center" />
+
+          <div v-if="scheduleSince.changed" class="rounded-xl border border-amber-200 bg-amber-50/60 p-3 sm:p-4">
+            <label class="block text-xs font-bold text-slate-700 mb-1">Áp dụng lịch mới từ ngày</label>
+            <div class="sm:max-w-[220px]">
+              <DatePickerVN
+                v-model="editingStudent.schedule_since"
+                :default-today="false"
+                placeholder="Tự động"
+                @change="scheduleSince.touched = true"
+              />
+            </div>
+            <p class="mt-1.5 text-[11px] sm:text-xs text-slate-600 leading-relaxed">
+              Ca mới / ca đổi thứ chỉ có buổi từ ngày này; các buổi trước đó vẫn theo lịch cũ.
+              <template v-if="scheduleSince.auto">
+                Hệ thống đề xuất <b>{{ formatIsoDMY(scheduleSince.auto) }}</b> (tuần sau buổi học gần nhất).
+                <button
+                  v-if="editingStudent.schedule_since !== scheduleSince.auto"
+                  type="button"
+                  class="font-semibold text-red-600 hover:underline"
+                  @click="editingStudent.schedule_since = scheduleSince.auto; scheduleSince.touched = false"
+                >Dùng ngày đề xuất</button>
+              </template>
+              <template v-else>Học viên chưa điểm danh buổi nào: để trống thì lịch mới áp dụng ngay.</template>
+            </p>
+          </div>
 
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">Ghi chú</label>

@@ -386,6 +386,7 @@ class StudentApiController extends Controller
             }],
             'notes' => 'nullable|string',
             'center' => 'nullable|string|max:255',
+            'schedule_since' => 'nullable|date_format:Y-m-d',
             ...$this->scheduleRules(),
         ]);
 
@@ -393,20 +394,11 @@ class StudentApiController extends Controller
         $scheduleAttributes = $this->scheduleAttributes($validated);
         // Học viên đang học đổi lịch: ca mới / đổi thứ chỉ áp dụng từ tuần sau buổi học cuối (không sinh buổi
         // "chưa điểm danh" ở những tuần đã học theo lịch cũ; các tuần sau đó tới nay vẫn hiện để điểm danh bù)
-        $lastAttended = $student->attendances()->reorder()->max('attended_at');
-        if (! empty($scheduleAttributes['schedules']) && $lastAttended) {
-            $since = Carbon::parse($lastAttended)->toDateString();
-            // Buổi điểm danh cuối của từng ca theo lịch cũ (bản ghi không gắn ca tính cho ca đầu tiên trong ngày)
-            $lastBySlot = [];
-            foreach ($student->attendances()->reorder()->get() as $attendance) {
-                $slotId = StudentSchedule::slotIdOf($student, $attendance);
-                $date = $attendance->attended_at->toDateString();
-                if ($slotId) {
-                    $lastBySlot[$slotId] = max($lastBySlot[$slotId] ?? $date, $date);
-                }
-            }
-            $scheduleAttributes['schedules'] = StudentSchedule::stampSince($scheduleAttributes['schedules'], $slotsBefore, $since, $lastBySlot);
+        // Giáo vụ có thể chọn "Áp dụng lịch mới từ ngày" (schedule_since); để trống thì tự tính
+        if (! empty($scheduleAttributes['schedules'])) {
+            $scheduleAttributes['schedules'] = StudentSchedule::applySince($student, $scheduleAttributes['schedules'], $validated['schedule_since'] ?? null);
         }
+        unset($validated['schedule_since']);
         $student->update([...$validated, ...$scheduleAttributes]);
         // Sửa thứ của một ca đã có điểm danh: buổi đã điểm danh vẫn thuộc ca của đúng thứ ngày đó
         if (StudentSchedule::slots($student) != $slotsBefore) {
@@ -459,6 +451,28 @@ class StudentApiController extends Controller
      * Lịch học cố định hằng tuần: danh sách ca (thứ + giờ + giáo viên + phòng), một ngày có thể nhiều ca.
      * Vẫn nhận dạng cũ (class_days + một khung giờ) để tương thích.
      */
+    /**
+     * Ngày lịch mới sẽ áp dụng nếu lưu lịch $schedules (form sửa học viên điền sẵn ô "Áp dụng lịch mới từ ngày").
+     * changed = có ca mới / ca đổi thứ; since = null khi học viên chưa điểm danh buổi nào (lịch áp dụng ngay).
+     */
+    public function scheduleSince(Request $request, Student $student): JsonResponse
+    {
+        $validated = $request->validate($this->scheduleRules());
+        $slots = StudentSchedule::normalize($validated['schedules'] ?? []);
+        $before = collect(StudentSchedule::slots($student))->keyBy('id');
+        $changed = array_values(array_filter($slots, fn ($s) => ! $before->has($s['id']) || (int) $before[$s['id']]['day'] !== (int) $s['day']));
+        if ($changed === []) {
+            return response()->json(['changed' => false, 'since' => null]);
+        }
+
+        $stamped = collect(StudentSchedule::applySince($student, $slots))->keyBy('id');
+
+        return response()->json([
+            'changed' => true,
+            'since' => collect($changed)->map(fn ($s) => $stamped[$s['id']]['since'] ?? null)->filter()->min(),
+        ]);
+    }
+
     private function scheduleRules(): array
     {
         return [
