@@ -1,19 +1,33 @@
 # ==========================================
 # 1. AI Assistants, Skills & Local Configs
 # ==========================================
-.claude/
-.cursor/
+# Chỉ giữ lại bộ guardrail cho nhánh test-UI; các config/skill local khác vẫn ignore
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/ui-only-guardrail/
+
+.cursor/*
+!.cursor/skills/
+.cursor/skills/*
+!.cursor/skills/ui-only-guardrail/
+
+.agents/*
+!.agents/skills/
+.agents/skills/*
+!.agents/skills/ui-only-guardrail/
+
 .kiro/
 .codex/
 .idea/
 .vscode/
 .zed/
 .nova/
-.agents/
 .changelogs/
 .mcp.json
-CLAUDE.md
-AGENTS.md
+# Cho phép theo dõi CLAUDE.md và AGENTS.md trên nhánh test-UI để mọi model tự đọc
+!CLAUDE.md
+!AGENTS.md
 boost.json
 backend/boost.json
 
