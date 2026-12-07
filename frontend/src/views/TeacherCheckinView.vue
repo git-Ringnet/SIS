@@ -456,11 +456,11 @@ const exportMonthly = async () => {
       <!-- Filter Bar: Ngày | Trung tâm | Loại ca | Ca dạy | Giáo viên (Khớp 100% hình tham khảo) -->
       <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-1 border-t border-slate-100 dark:border-slate-800">
         <!-- Ngày -->
-        <div>
+        <div class="min-w-0">
           <label class="block text-[11px] text-slate-500 dark:text-white/70 mb-1 font-medium">Ngày</label>
           <div class="relative">
             <input v-model="selectedDate" type="date" @change="fetchData"
-              class="w-full rounded-xl border border-slate-200 bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-white px-3 py-1.5 text-xs sm:text-sm text-slate-800 focus:border-rose-500 focus:outline-none" />
+              class="block w-full min-w-0 h-9 appearance-none text-left [&::-webkit-date-and-time-value]:text-left rounded-xl border border-slate-200 bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-white px-3 py-1.5 text-xs sm:text-sm text-slate-800 focus:border-rose-500 focus:outline-none" />
           </div>
         </div>
 
@@ -468,7 +468,7 @@ const exportMonthly = async () => {
         <div>
           <label class="block text-[11px] text-slate-500 dark:text-white/70 mb-1 font-medium">Trung tâm</label>
           <select v-model="selectedCenter" @change="fetchData"
-            class="w-full rounded-xl border border-slate-200 bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-white px-3 py-1.5 text-xs sm:text-sm text-slate-800 focus:border-rose-500 focus:outline-none">
+            class="w-full h-9 rounded-xl border border-slate-200 bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-white px-3 py-1.5 text-xs sm:text-sm text-slate-800 focus:border-rose-500 focus:outline-none">
             <option value="all">Tất cả trung tâm</option>
             <option v-for="c in centers" :key="c" :value="c">{{ c }}</option>
           </select>
@@ -478,7 +478,7 @@ const exportMonthly = async () => {
         <div>
           <label class="block text-[11px] text-slate-500 dark:text-white/70 mb-1 font-medium">Loại ca</label>
           <select v-model="selectedShiftType" @change="fetchData"
-            class="w-full rounded-xl border border-slate-200 bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-white px-3 py-1.5 text-xs sm:text-sm text-slate-800 focus:border-rose-500 focus:outline-none">
+            class="w-full h-9 rounded-xl border border-slate-200 bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-white px-3 py-1.5 text-xs sm:text-sm text-slate-800 focus:border-rose-500 focus:outline-none">
             <option value="all">Tất cả loại ca</option>
             <option value="Ca 1-1">Ca 1-1</option>
             <option value="Ca nhóm">Ca nhóm</option>
@@ -490,7 +490,7 @@ const exportMonthly = async () => {
         <div>
           <label class="block text-[11px] text-slate-500 dark:text-white/70 mb-1 font-medium">Ca dạy</label>
           <select v-model="selectedShiftTime" @change="fetchData"
-            class="w-full rounded-xl border border-slate-200 bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-white px-3 py-1.5 text-xs sm:text-sm text-slate-800 focus:border-rose-500 focus:outline-none">
+            class="w-full h-9 rounded-xl border border-slate-200 bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-white px-3 py-1.5 text-xs sm:text-sm text-slate-800 focus:border-rose-500 focus:outline-none">
             <option value="all">Tất cả ca dạy</option>
             <option value="morning">Ca sáng (08:00 - 11:30)</option>
             <option value="afternoon">Ca chiều (14:00 - 17:30)</option>
@@ -502,7 +502,7 @@ const exportMonthly = async () => {
         <div v-if="!isTeacher">
           <label class="block text-[11px] text-slate-500 dark:text-white/70 mb-1 font-medium">Giáo viên</label>
           <select v-model="selectedTeacher" @change="fetchData"
-            class="w-full rounded-xl border border-slate-200 bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-white px-3 py-1.5 text-xs sm:text-sm text-slate-800 focus:border-rose-500 focus:outline-none">
+            class="w-full h-9 rounded-xl border border-slate-200 bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-white px-3 py-1.5 text-xs sm:text-sm text-slate-800 focus:border-rose-500 focus:outline-none">
             <option value="all">Tất cả giáo viên</option>
             <option v-for="t in teachers" :key="t" :value="t">{{ t }}</option>
           </select>
