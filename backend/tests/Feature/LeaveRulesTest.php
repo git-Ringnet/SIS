@@ -896,6 +896,57 @@ class LeaveRulesTest extends TestCase
         $this->assertSame('09/11/2026', $upcoming->where('is_makeup', false)->last()['date']);
     }
 
+    public function test_past_makeup_without_attendance_stays_in_portal_as_unmarked(): void
+    {
+        $student = $this->createStudent();
+        $this->mark($student, self::MONDAY, 'present')->assertOk();
+        $this->mark($student, self::THURSDAY, 'present')->assertOk();
+        $this->postJson('/api/attendance/single-lesson', ['student_id' => $student->id, 'date' => '2026-10-24', 'time' => '09:00 - 10:00', 'is_makeup' => true])->assertCreated();
+
+        // Qua ngày mà chưa điểm danh: vẫn hiện là Buổi 3, buổi theo lịch kế tiếp là Buổi 4, tổng vẫn 8 buổi
+        Carbon::setTestNow('2026-10-25 08:00:00');
+        $data = $this->portal($student);
+        $makeup = collect($data['sessions'])->firstWhere('date', '24/10/2026');
+        $this->assertSame(['unmarked', true, 3, '09:00 - 10:00', false],
+            [$makeup['status'], $makeup['is_makeup'], $makeup['session_number'], $makeup['time'], $makeup['can_request_leave']]);
+        $this->assertSame(1, $data['stats']['makeup_sessions']);
+        $this->assertSame(range(1, 8), collect($data['sessions'])->pluck('session_number')->all());
+
+        // Học viên đã nghỉ học vẫn thấy buổi đã đặt; khóa hết buổi thì buổi hiện nhưng không có số
+        $student->refresh()->update(['status' => 'inactive']);
+        $this->assertSame(3, collect($this->portal($student)['sessions'])->firstWhere('date', '24/10/2026')['session_number']);
+        $courses = $student->registered_courses_list;
+        $courses[0]['remaining_sessions'] = 0;
+        $student->refresh()->update(['status' => 'active', 'registered_courses' => $courses, 'remaining_sessions' => 0]);
+        $this->assertNull(collect($this->portal($student)['sessions'])->firstWhere('date', '24/10/2026')['session_number']);
+    }
+
+    public function test_makeup_belongs_to_the_course_chosen_when_booking(): void
+    {
+        $student = $this->createStudent();
+        $guitar = Course::create(['code' => 'G1', 'name' => 'Guitar', 'price' => 1, 'default_sessions' => 8, 'allowed_absences' => 1]);
+        $slots = StudentSchedule::slots($student);
+        $courses = $student->registered_courses_list;
+        $courses[0]['schedule_ids'] = [$slots[0]['id']];
+        $courses[] = [...$courses[0], 'id' => 2, 'course_id' => $guitar->id, 'course_name' => 'Guitar', 'schedule_ids' => [$slots[1]['id']]];
+        $student->update(['registered_courses' => $courses]);
+        $this->postJson('/api/attendance/single-lesson', ['student_id' => $student->id, 'course_id' => $guitar->id, 'date' => '2026-10-24',
+            'time' => '09:00 - 10:00', 'is_makeup' => true])->assertCreated();
+
+        $this->assertSame('Guitar', collect($this->portal($student)['sessions'])->firstWhere('is_makeup', true)['course_name']);
+
+        // Điểm danh trừ buổi đúng khóa đã chọn
+        $lessonId = SingleLessons::forStudent($student->id)[0]['id'];
+        $this->postJson("/api/attendance/{$student->id}/mark", ['date' => '2026-10-24', 'status' => 'present', 'slot_id' => $lessonId])->assertOk();
+        $this->assertSame([8, 7], array_column($student->fresh()->registered_courses_list, 'remaining_sessions'));
+
+        // Khóa đã chọn hết buổi: buổi bù mới tính cho khóa còn buổi
+        $courses = $student->fresh()->registered_courses_list;
+        $courses[1]['remaining_sessions'] = 0;
+        $student->fresh()->update(['registered_courses' => $courses]);
+        $this->assertSame(1, StudentSchedule::courseItemForSlot($student->fresh(), $lessonId)['id']);
+    }
+
     public function test_makeup_on_regular_class_time_replaces_that_session_everywhere(): void
     {
         // Khóa 8 buổi T2 + T5 17:00 từ 19/10, kết thúc dự kiến 12/11. Giáo vụ đặt buổi bù đúng giờ ca T5 12/11

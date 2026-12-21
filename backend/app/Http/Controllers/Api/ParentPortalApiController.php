@@ -327,18 +327,20 @@ class ParentPortalApiController extends Controller
         $items = $student->registered_courses_list ?: [null];
         $unscheduled = []; // [khóa, số buổi chưa có ngày]
 
-        // Buổi theo lịch đã qua mà trung tâm chưa điểm danh: vẫn là một buổi của khóa (có số, dùng 1 buổi còn lại)
+        // Buổi theo lịch hoặc buổi bù / học lẻ đã qua mà trung tâm chưa điểm danh: vẫn là một buổi của khóa (có số, dùng 1 buổi còn lại)
         $unmarked = StudentSchedule::unmarkedSessions($student, $attendances);
-        foreach ($unmarked as ['date' => $date, 'slot' => $slot, 'item' => $unmarkedItem, 'key' => $key]) {
+        foreach ($unmarked as ['date' => $date, 'slot' => $slot, 'item' => $unmarkedItem, 'key' => $key, 'lesson' => $lesson]) {
             $recorded[$key] = true;
             $rows[] = $this->row([
                 'key' => 'unmarked-'.$date->toDateString().'-'.$slot['id'],
                 'status' => 'unmarked',
                 'status_label' => 'Chưa điểm danh',
                 'date' => $date,
-                'time' => StudentSchedule::timeLabel($slot),
+                'time' => $lesson ? ($lesson['time'] ?? null) : StudentSchedule::timeLabel($slot),
                 'teacher' => $slot['teacher'] ?? null,
                 'note' => 'Trung tâm chưa cập nhật điểm danh buổi này.',
+                'is_makeup' => ! empty($lesson['is_makeup']),
+                'is_single_lesson' => $lesson !== null,
                 'slot_id' => $slot['id'],
                 'unmarked_key' => $key,
                 'course_item' => $unmarkedItem,

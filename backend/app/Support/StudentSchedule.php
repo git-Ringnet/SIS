@@ -438,6 +438,7 @@ class StudentSchedule
     /**
      * Khoá học (trong danh sách khoá đã đăng ký) mà một ca thuộc về:
      * khoá có chọn ca này ở "Chọn lịch cho trang điểm danh", nếu không thì khoá đang học đầu tiên không chọn ca riêng.
+     * Buổi học lẻ / học bù thuộc khoá đã chọn khi đặt, miễn là khoá đó còn buổi (hết buổi thì tìm khoá như buổi không rõ ca).
      */
     public static function courseItemForSlot(Student $student, ?string $slotId): ?array
     {
@@ -453,6 +454,13 @@ class StudentSchedule
                 $open = array_values(array_filter($owners, fn ($i) => ($i['status'] ?? 'active') !== 'completed' && ($i['remaining_sessions'] ?? 1) > 0));
 
                 return $open[0] ?? end($owners);
+            }
+
+            $courseId = count($items) > 1 && str_starts_with($slotId, 'lesson_') ? (int) (SingleLessons::find($slotId)['course_id'] ?? 0) : 0;
+            foreach ($courseId ? $items : [] as $i) {
+                if ((int) ($i['course_id'] ?? 0) === $courseId && ($i['status'] ?? 'active') !== 'completed' && ($i['remaining_sessions'] ?? 1) > 0) {
+                    return $i;
+                }
             }
         }
 
@@ -626,17 +634,15 @@ class StudentSchedule
     }
 
     /**
-     * Buổi theo lịch đã qua (tới hôm qua, trong thời gian khóa) mà trung tâm chưa điểm danh, không phải ngày nghỉ.
-     * Vẫn là một buổi của khóa (đánh số, dùng 1 buổi còn lại) cho tới khi giáo vụ điểm danh.
+     * Buổi theo lịch đã qua (tới hôm qua, trong thời gian khóa) mà trung tâm chưa điểm danh, không phải ngày nghỉ,
+     * và buổi bù / học lẻ đã đặt mà qua ngày chưa điểm danh (có 'lesson').
+     * Vẫn là một buổi của khóa (đánh số, dùng 1 buổi còn lại) cho tới khi giáo vụ điểm danh. Buổi bù / học lẻ vượt quá
+     * số buổi còn lại của khóa vẫn có trong danh sách nhưng không được đánh số (counted = false).
      *
-     * @return list<array{date: Carbon, slot: array, item: ?array, key: string}> key = "Y-m-d|mã ca"
+     * @return list<array{date: Carbon, slot: array, item: ?array, key: string, counted: bool, lesson: ?array}> key = "Y-m-d|mã ca"
      */
     public static function unmarkedSessions(Student $student, Collection $attendances): array
     {
-        if ($student->status !== 'active') {
-            return [];
-        }
-
         $recorded = [];
         $firstMarked = []; // ngày điểm danh đầu tiên của từng khóa
         foreach ($attendances as $attendance) {
@@ -650,6 +656,26 @@ class StudentSchedule
         $periods = TeacherLeaves::all();
         $lessons = SingleLessons::forStudent($student->id);
         $result = [];
+
+        // Buổi bù / học lẻ do giáo vụ tự đặt: luôn tính, kể cả học viên tạm dừng / đã nghỉ hoặc khóa chưa có điểm danh nào
+        $booked = []; // số buổi còn lại mà các buổi này đã dùng, theo khóa
+        foreach (collect($lessons)->sortBy(fn ($l) => ($l['date'] ?? '').' '.SingleLessons::timeRange($l)[0]) as $lesson) {
+            $key = ($lesson['date'] ?? '').'|'.$lesson['id'];
+            if (empty($lesson['date']) || $lesson['date'] > $yesterday->toDateString() || isset($recorded[$key])) {
+                continue;
+            }
+            [$start, $end] = SingleLessons::timeRange($lesson);
+            $item = self::courseItemForSlot($student, $lesson['id']);
+            $itemKey = self::itemKey($student, $item['id'] ?? null);
+            $counted = ($booked[$itemKey] ?? 0) < (int) ($item['remaining_sessions'] ?? $student->remaining_sessions);
+            $booked[$itemKey] = ($booked[$itemKey] ?? 0) + ($counted ? 1 : 0);
+            $result[] = ['date' => Carbon::parse($lesson['date'].' '.($start ?? '00:00')), 'item' => $item, 'key' => $key, 'counted' => $counted, 'lesson' => $lesson,
+                'slot' => ['id' => $lesson['id'], 'start' => $start ?? '00:00', 'end' => $end, 'teacher' => $lesson['teacher'] ?? null]];
+        }
+        if ($student->status !== 'active') {
+            return $result;
+        }
+
         foreach ($student->registered_courses_list ?: [null] as $item) {
             $slotIds = array_column(self::courseSlots($student, $item), 'id');
             // Chỉ xét từ buổi điểm danh đầu tiên của khóa trên hệ thống: trước đó là giai đoạn chưa dùng phần mềm
@@ -661,7 +687,7 @@ class StudentSchedule
             }
             $from = max(Carbon::parse($from)->toDateString(), $firstDate);
             // Xét tới hôm qua (khóa còn buổi thì vẫn học tiếp sau ngày kết thúc dự kiến), không quá số buổi còn lại của khóa
-            $left = (int) ($item['remaining_sessions'] ?? $student->remaining_sessions);
+            $left = (int) ($item['remaining_sessions'] ?? $student->remaining_sessions) - ($booked[self::itemKey($student, $item['id'] ?? null)] ?? 0);
 
             for ($day = Carbon::parse($from)->startOfDay()->max($yesterday->copy()->subYear()); $day->lte($yesterday) && $left > 0; $day = $day->copy()->addDay()) {
                 $replaced = self::replacedSlotIds($student, $day->toDateString(), $lessons);
@@ -674,7 +700,8 @@ class StudentSchedule
                     }
                     $left--;
                     $recorded[$key] = true;
-                    $result[] = ['date' => $day->copy()->setTimeFromTimeString($slot['start']), 'slot' => $slot, 'item' => $item, 'key' => $key];
+                    $result[] = ['date' => $day->copy()->setTimeFromTimeString($slot['start']), 'slot' => $slot, 'item' => $item, 'key' => $key,
+                        'counted' => true, 'lesson' => null];
                 }
             }
         }
@@ -707,7 +734,7 @@ class StudentSchedule
                 $entries[] = ['at' => $a->attended_at->format('Y-m-d H:i'), 'order' => $a->id, 'item' => self::itemKey($student, $a->course_item_id), 'id' => $a->id];
             }
         }
-        foreach (self::unmarkedSessions($student, $attendances) as $session) {
+        foreach (array_filter(self::unmarkedSessions($student, $attendances), fn ($s) => $s['counted']) as $session) {
             $entries[] = ['at' => $session['date']->format('Y-m-d H:i'), 'order' => 0, 'item' => self::itemKey($student, $session['item']['id'] ?? null),
                 'unmarked' => $session['key']];
         }
