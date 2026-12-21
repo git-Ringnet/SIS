@@ -464,11 +464,15 @@ class StudentSchedule
             }
         }
 
-        // Không rõ ca (buổi học lẻ / bản ghi cũ): khóa không chọn ca riêng, không có thì mọi khóa; ưu tiên khóa còn buổi
-        $general = array_values(array_filter($items, fn ($i) => empty($i['schedule_ids']))) ?: $items;
-        $active = array_values(array_filter($general, fn ($i) => ($i['status'] ?? 'active') !== 'completed' && ($i['remaining_sessions'] ?? 1) > 0)) ?: $general;
+        // Không rõ ca (buổi học lẻ / bản ghi cũ): khóa còn buổi, ưu tiên khóa không chọn ca riêng. Khóa đã học xong chỉ
+        // dùng khi không còn khóa nào còn buổi (khóa cũ không chọn ca, khóa học tiếp có chọn ca: buổi bù là của khóa học tiếp)
+        $isGeneral = fn ($i) => empty($i['schedule_ids']);
+        $open = array_values(array_filter($items, fn ($i) => ($i['status'] ?? 'active') !== 'completed' && ($i['remaining_sessions'] ?? 1) > 0));
 
-        return $active[0] ?? $items[0];
+        return array_values(array_filter($open, $isGeneral))[0]
+            ?? $open[0]
+            ?? array_values(array_filter($items, $isGeneral))[0]
+            ?? $items[0];
     }
 
     /**

@@ -947,6 +947,30 @@ class LeaveRulesTest extends TestCase
         $this->assertSame(1, StudentSchedule::courseItemForSlot($student->fresh(), $lessonId)['id']);
     }
 
+    public function test_makeup_goes_to_the_running_course_not_the_finished_one(): void
+    {
+        // HV-055: khóa cũ đã xong không chọn ca, khóa học tiếp có chọn ca; form đặt buổi bù điền sẵn khóa cũ
+        $student = $this->createStudent();
+        $advanced = Course::create(['code' => 'P2', 'name' => 'Piano nâng cao', 'price' => 1, 'default_sessions' => 8, 'allowed_absences' => 1]);
+        $old = $student->registered_courses_list[0];
+        $student->update(['registered_courses' => [
+            [...$old, 'remaining_sessions' => 0, 'attended_sessions' => 8, 'status' => 'completed', 'start_date' => '2026-09-21'],
+            [...$old, 'id' => 2, 'course_id' => $advanced->id, 'course_name' => 'Piano nâng cao', 'start_date' => self::MONDAY,
+                'schedule_ids' => array_column(StudentSchedule::slots($student), 'id')],
+        ]]);
+        $this->postJson('/api/attendance/single-lesson', ['student_id' => $student->id, 'course_id' => $this->course->id, 'date' => '2026-11-14',
+            'time' => '16:00 - 17:00', 'is_makeup' => true])->assertCreated();
+
+        // Cổng PH: buổi bù là buổi cuối (Buổi 8) của khóa đang học
+        $makeup = collect($this->portal($student)['sessions'])->firstWhere('is_makeup', true);
+        $this->assertSame(['Piano nâng cao', 8], [$makeup['course_name'], $makeup['session_number']]);
+
+        // Điểm danh được và trừ vào khóa đang học (trước đây báo hết buổi vì tính cho khóa cũ)
+        $this->postJson("/api/attendance/{$student->id}/mark", ['date' => '2026-11-14', 'status' => 'present',
+            'slot_id' => SingleLessons::forStudent($student->id)[0]['id']])->assertOk();
+        $this->assertSame([0, 7], array_column($student->fresh()->registered_courses_list, 'remaining_sessions'));
+    }
+
     public function test_makeup_on_regular_class_time_replaces_that_session_everywhere(): void
     {
         // Khóa 8 buổi T2 + T5 17:00 từ 19/10, kết thúc dự kiến 12/11. Giáo vụ đặt buổi bù đúng giờ ca T5 12/11
